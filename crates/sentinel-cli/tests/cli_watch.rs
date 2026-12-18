@@ -753,4 +753,3 @@ async fn test_watch_surfaces_circuit_breaker_open_diagnostic() {
         "expected cooldown seconds in diagnostic; got: {stderr}"
     );
 }
-}
