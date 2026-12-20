@@ -58,6 +58,14 @@ struct FleetReport {
 
 pub async fn run_check(args: CheckArgs) -> i32 {
     let format = args.format.to_ascii_lowercase();
+    #[cfg(feature = "parquet")]
+    let parquet_allowed = true;
+    #[cfg(not(feature = "parquet"))]
+    let parquet_allowed = false;
+    if !matches!(format.as_str(), "text" | "json" | "ndjson") && !(parquet_allowed && format == "parquet") {
+        eprintln!("Error: --format must be text, json, ndjson, or parquet");
+        return EXIT_INVALID_ARGS;
+    }
     if format == "parquet" && args.output.is_none() {
         eprintln!("Error: --format parquet requires --output <PATH>");
         return EXIT_INVALID_ARGS;
