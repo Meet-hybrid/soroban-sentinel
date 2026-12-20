@@ -42,6 +42,9 @@ pub enum Commands {
     /// Monitor one contract and notify configured incident providers
     Watch(Box<WatchArgs>),
 
+    /// Manage the local contract alias registry
+    Alias(AliasArgs),
+
     /// Compare the cost of extending contract storage TTL across duration tiers
     CostMatrix(CostMatrixArgs),
 
@@ -1272,4 +1275,55 @@ pub struct EventsArgs {
     pub rpc_url: Option<String>,
     #[arg(long, default_value = "testnet")]
     pub network: String,
+}
+
+
+/// Command-line arguments for `sentinel alias`.
+#[derive(Args, Debug, Clone)]
+pub struct AliasArgs {
+    /// Path to the alias registry TOML file (also honored via SENTINEL_ALIASES).
+    #[arg(long, value_name = "PATH", env = "SENTINEL_ALIASES")]
+    pub aliases: Option<std::path::PathBuf>,
+
+    #[command(subcommand)]
+    pub command: AliasCommand,
+}
+
+#[derive(Subcommand, Debug, Clone)]
+pub enum AliasCommand {
+    /// Register a new alias for a contract strkey.
+    Add {
+        /// Alias name (1-64 chars: letters, digits, '-', '_'; starts with letter/digit).
+        alias: String,
+        /// Target `C...` contract strkey.
+        target: String,
+    },
+    /// Remove a registered alias.
+    Remove {
+        /// Alias name to remove.
+        alias: String,
+    },
+    /// List registered aliases.
+    List {
+        /// Output format.
+        #[arg(long, default_value = "text", value_parser = ["text", "json"])]
+        format: String,
+    },
+    /// Export the alias registry as JSON or TOML.
+    Export {
+        /// Destination file. When omitted, writes to stdout.
+        #[arg(long, value_name = "PATH")]
+        output: Option<std::path::PathBuf>,
+        /// Output format.
+        #[arg(long, default_value = "json", value_parser = ["json", "toml"])]
+        format: String,
+    },
+    /// Import aliases from a JSON or TOML file.
+    Import {
+        /// Source file to import.
+        path: std::path::PathBuf,
+        /// Overwrite existing aliases and targets on conflict.
+        #[arg(long)]
+        overwrite: bool,
+    },
 }
