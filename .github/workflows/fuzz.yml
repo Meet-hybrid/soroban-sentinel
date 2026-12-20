@@ -2,7 +2,7 @@ name: Fuzz smoke tests
 
 on:
   pull_request:
-    branches: [ "main" ]
+    branches: [ "main", "develop" ]
     paths:
       - "crates/sentinel-core/**"
       - "fuzz/**"
