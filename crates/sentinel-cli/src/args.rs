@@ -873,7 +873,19 @@ pub struct AuditKeysArgs {
 pub struct BumpArgs {
     /// Contract address whose selected entries will be extended.
     #[arg(value_name = "CONTRACT_ID")]
-    pub contract_id: String,
+    pub contract_id: Option<String>,
+
+    /// Automatically plan and extend at-risk entries across a fleet manifest.
+    #[arg(long = "auto-plan")]
+    pub auto_plan: bool,
+
+    /// Path to the fleet manifest used by --auto-plan.
+    #[arg(long, value_name = "PATH")]
+    pub config: Option<std::path::PathBuf>,
+
+    /// Maximum total budget in stroops for --auto-plan.
+    #[arg(long = "max-budget-stroops", value_name = "STROOPS")]
+    pub max_budget_stroops: Option<i64>,
 
     /// Persistent storage key symbol (repeatable).
     #[arg(long = "key", value_name = "SYMBOL")]
