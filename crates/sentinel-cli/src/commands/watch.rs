@@ -193,8 +193,8 @@ pub async fn run_watch(args: WatchArgs) -> i32 {
         return EXIT_INVALID_ARGS;
     }
     let format = args.scan.format.to_ascii_lowercase();
-    if !matches!(format.as_str(), "json" | "text") {
-        eprintln!("Error: --format must be text or json");
+    if !matches!(format.as_str(), "json" | "text" | "ndjson") {
+        eprintln!("Error: --format must be text, json, or ndjson");
         return EXIT_INVALID_ARGS;
     }
     if let Err(error) = sentinel_core::parse_contract_id(&args.scan.contract_id) {
@@ -299,14 +299,22 @@ pub async fn run_watch(args: WatchArgs) -> i32 {
         iteration += 1;
         match usecase.execute_with_keys(request.clone()).await {
             Ok((report, keys)) => {
-                let output = if format == "json" {
-                    render_json(&report)
+                if format == "ndjson" {
+                    for entry in crate::formatters::build_ndjson_entries(&report) {
+                        if let Ok(line) = serde_json::to_string(&entry) {
+                            println!("{}", line);
+                        }
+                    }
                 } else {
-                    Ok(render_text_with_options(&report, args.scan.no_color))
-                };
-                match output {
-                    Ok(output) => println!("{output}"),
-                    Err(error) => eprintln!("Watch report failed: {error}"),
+                    let output = if format == "json" {
+                        render_json(&report)
+                    } else {
+                        Ok(render_text_with_options(&report, args.scan.no_color))
+                    };
+                    match output {
+                        Ok(output) => println!("{}", output),
+                        Err(error) => eprintln!("Watch report failed: {}", error),
+                    }
                 }
                 // With persisted state, an already-reported breach must not
                 // re-fire alerts after a restart.

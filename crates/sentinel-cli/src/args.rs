@@ -777,8 +777,12 @@ pub struct CheckArgs {
     pub config: std::path::PathBuf,
 
     /// Report format
-    #[arg(long, default_value = "text", value_parser = ["text", "json"])]
+    #[arg(long, default_value = "text", value_name = "FORMAT")]
     pub format: String,
+
+    /// Output file for parquet export (required with --format parquet)
+    #[arg(long, value_name = "PATH")]
+    pub output: Option<std::path::PathBuf>,
 
     /// Disable ANSI color codes in text output (also honored via the NO_COLOR environment variable)
     #[arg(long = "no-color")]

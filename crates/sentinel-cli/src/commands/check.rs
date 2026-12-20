@@ -11,7 +11,11 @@ use crate::commands::{
     EXIT_CRITICAL_OR_ARCHIVED, EXIT_INVALID_ARGS, EXIT_OK, EXIT_RPC_FAILURE, EXIT_WARN,
 };
 use crate::config::load_manifest;
-use crate::formatters::{render_text_with_options, JsonTTLReport};
+use crate::formatters::{build_ndjson_entries, render_text_with_options, JsonTTLReport};
+#[cfg(feature = "parquet")]
+use crate::formatters::tabular::build_tabular_rows;
+#[cfg(feature = "parquet")]
+use crate::formatters::parquet::render_parquet_rows;
 
 #[derive(Serialize)]
 struct ContractResult {
@@ -53,6 +57,11 @@ struct FleetReport {
 }
 
 pub async fn run_check(args: CheckArgs) -> i32 {
+    let format = args.format.to_ascii_lowercase();
+    if format == "parquet" && args.output.is_none() {
+        eprintln!("Error: --format parquet requires --output <PATH>");
+        return EXIT_INVALID_ARGS;
+    }
     if let Some(id) = &args.contract_id {
         return run_monitoring_check(id, &args.scan).await;
     }
@@ -72,7 +81,11 @@ pub async fn run_check(args: CheckArgs) -> i32 {
         }
     };
     let scan = ScanContractUseCase::new(SorobanRpcClient::new(fleet.rpc_url));
-    let json = args.format == "json";
+    let is_json = format == "json";
+    let is_ndjson = format == "ndjson";
+    let is_parquet = format == "parquet";
+    #[cfg(feature = "parquet")]
+    let mut parquet_rows: Vec<crate::formatters::tabular::TabularRow> = Vec::new();
     let mut overall = FleetReport {
         contracts: Vec::with_capacity(fleet.contracts.len()),
         summary: Summary {
@@ -82,7 +95,7 @@ pub async fn run_check(args: CheckArgs) -> i32 {
     };
     for contract in fleet.contracts {
         let id = contract.request.contract_id_strkey.clone();
-        if !json {
+        if !(is_json || is_ndjson || is_parquet) {
             if let Some(name) = &contract.name {
                 println!("=== {name} ({id}) ===");
             } else {
@@ -99,12 +112,25 @@ pub async fn run_check(args: CheckArgs) -> i32 {
                     RiskLevel::Critical => overall.summary.critical += 1,
                     RiskLevel::Archived => overall.summary.archived += 1,
                 }
-                if !json {
+                if !(is_json || is_ndjson || is_parquet) {
                     println!("{}", render_text_with_options(&report, args.no_color));
+                }
+                if is_ndjson {
+                    for entry in build_ndjson_entries(&report) {
+                        if let Ok(line) = serde_json::to_string(&entry) {
+                            println!("{}", line);
+                        }
+                    }
+                }
+                #[cfg(feature = "parquet")]
+                if is_parquet {
+                    if let Ok(rows) = build_tabular_rows(&report) {
+                        parquet_rows.extend(rows);
+                    }
                 }
                 (
                     Some(status),
-                    json.then(|| JsonTTLReport::from(&report)),
+                    is_json.then(|| JsonTTLReport::from(&report)),
                     None,
                 )
             }
@@ -123,13 +149,13 @@ pub async fn run_check(args: CheckArgs) -> i32 {
                     }
                     _ => "Contract scan failed".to_owned(),
                 };
-                if !json {
+                if !(is_json || is_ndjson || is_parquet) {
                     println!("Error: {error}");
                 }
                 (None, None, Some(error))
             }
         };
-        if json {
+        if is_json {
             overall.contracts.push(ContractResult {
                 id,
                 name: contract.name,
@@ -139,7 +165,7 @@ pub async fn run_check(args: CheckArgs) -> i32 {
             });
         }
     }
-    if json {
+    if is_json {
         match serde_json::to_string_pretty(&overall) {
             Ok(output) => println!("{output}"),
             Err(error) => {
@@ -147,12 +173,28 @@ pub async fn run_check(args: CheckArgs) -> i32 {
                 return EXIT_RPC_FAILURE;
             }
         }
-    } else {
+    } else if !(is_ndjson || is_parquet) {
         let s = &overall.summary;
         println!(
             "Overall summary: {} contracts, {} OK, {} WARN, {} CRITICAL, {} ARCHIVED, {} FAILED",
             s.total, s.ok, s.warn, s.critical, s.archived, s.failed
         );
+    }
+    #[cfg(feature = "parquet")]
+    if is_parquet {
+        let output = args.output.clone().unwrap();
+        match render_parquet_rows(&parquet_rows) {
+            Ok(bytes) => {
+                if let Err(error) = std::fs::write(&output, bytes) {
+                    eprintln!("Error: cannot write {}: {}", output.display(), error);
+                    return EXIT_RPC_FAILURE;
+                }
+            }
+            Err(error) => {
+                eprintln!("Error: {}", error);
+                return EXIT_RPC_FAILURE;
+            }
+        }
     }
     overall.summary.exit_code()
 }
