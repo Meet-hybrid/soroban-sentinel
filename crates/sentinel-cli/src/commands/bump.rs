@@ -459,7 +459,7 @@ async fn run_bump_auto_plan(args: BumpArgs) -> i32 {
             status: p.status,
             remaining_ledgers: p.remaining_ledgers,
             estimated_cost_stroops: p.estimated_cost_stroops,
-            target_live_until: p.target_live_until,
+            target_live_until: p.target_live_until.min(max_entry_ttl),
         };
         included.push(e.clone());
         selected_out.push(e);
