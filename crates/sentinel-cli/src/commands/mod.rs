@@ -1,6 +1,7 @@
 //! CLI command execution modules.
 
 pub mod alias;
+pub mod alert_test;
 pub mod audit_keys;
 pub mod bump;
 pub mod bundle;
@@ -9,9 +10,11 @@ pub mod cost_matrix;
 pub mod deps;
 pub mod diff;
 pub mod diff_networks;
+pub mod dry_run;
 pub mod estimate_gas;
 pub mod forecast;
 pub mod generate_docker;
+pub mod inclusion_fee;
 pub mod init;
 pub mod key_diff;
 pub mod keys;
@@ -26,6 +29,7 @@ pub mod trace_route;
 pub mod tui;
 
 pub use alias::run_alias;
+pub use alert_test::run_alert_test;
 pub use audit_keys::run_audit_keys;
 pub use bump::run_bump;
 pub use bundle::run_bundle;
@@ -34,6 +38,7 @@ pub use cost_matrix::run_cost_matrix;
 pub use deps::run_deps;
 pub use diff::run_diff_reports;
 pub use diff_networks::run_diff_networks;
+pub use dry_run::run_dry_run;
 pub use estimate_gas::run_estimate_gas;
 pub use forecast::run_forecast;
 pub use generate_docker::run_generate_docker;
@@ -46,8 +51,9 @@ pub use restore::run_restore;
 pub use sac::run_sac;
 
 pub use scan::{
-    resolve_rpc_url, resolve_threshold_config, run_scan, EXIT_CRITICAL_OR_ARCHIVED,
-    EXIT_INVALID_ARGS, EXIT_OK, EXIT_RPC_FAILURE, EXIT_WARN,
+    build_rpc_reader, resolve_rpc_url, resolve_threshold_config, run_scan,
+    validate_circuit_breaker_args, EXIT_CRITICAL_OR_ARCHIVED, EXIT_INVALID_ARGS, EXIT_OK,
+    EXIT_RPC_FAILURE, EXIT_WARN,
 };
 pub mod doctor;
 pub mod events;

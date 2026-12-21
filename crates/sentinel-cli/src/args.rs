@@ -37,13 +37,17 @@ pub enum Commands {
     TopConsumers(TopConsumersArgs),
     /// Check Soroban RPC connectivity, network identity, and protocol support
     Doctor(DoctorArgs),
+    /// Validate a contract or fleet manifest and its RPC endpoint without scanning
+    DryRun(DryRunArgs),
     /// Measure the connection and response latency of a Soroban RPC endpoint
     TraceRoute(TraceRouteArgs),
-    /// Monitor one contract and notify configured incident providers
+    /// Monitor a contract or fleet and notify configured incident providers
     Watch(Box<WatchArgs>),
 
     /// Manage the local contract alias registry
     Alias(AliasArgs),
+    /// Validate and dispatch a synthetic test alert
+    AlertTest(AlertTestArgs),
 
     /// Compare the cost of extending contract storage TTL across duration tiers
     CostMatrix(CostMatrixArgs),
@@ -171,9 +175,51 @@ pub struct TraceRouteArgs {
     /// Emit timing measurements as JSON
     #[arg(long)]
     pub json: bool,
+    /// Probes to run per endpoint (1-50)
+    #[arg(long, default_value_t = 1, value_name = "N")]
+    pub samples: u32,
+    /// Second RPC endpoint to probe and compare against
+    #[arg(long, value_name = "URL")]
+    pub compare_rpc_url: Option<String>,
+    /// Output format: "text" or "json" (per-sample and percentile objects)
+    #[arg(long, default_value = "text", value_parser = ["text", "json"], value_name = "FORMAT")]
+    pub format: String,
     /// Disable ANSI color codes in terminal output
     #[arg(long)]
     pub no_color: bool,
+}
+
+#[derive(Args, Debug)]
+pub struct DryRunArgs {
+    /// Contract ID to validate
+    #[arg(
+        value_name = "CONTRACT_ID",
+        required_unless_present = "config",
+        conflicts_with = "config"
+    )]
+    pub contract_id: Option<String>,
+    /// Validate every contract in a sentinel.toml manifest
+    #[arg(long, value_name = "PATH")]
+    pub config: Option<std::path::PathBuf>,
+    #[arg(long, value_name = "URL", env = "SOROBAN_RPC_URL")]
+    pub rpc_url: Option<String>,
+    /// Network for a single contract; a manifest sets its own
+    #[arg(
+        long,
+        default_value = "testnet",
+        value_name = "NETWORK",
+        conflicts_with = "config"
+    )]
+    pub network: String,
+    /// Persistent symbol key to validate (repeatable)
+    #[arg(long = "key", value_name = "SYMBOL", conflicts_with = "config")]
+    pub key: Vec<String>,
+    /// Base64 ScVal key to validate (repeatable)
+    #[arg(long = "key-xdr", value_name = "BASE64_XDR", conflicts_with = "config")]
+    pub key_xdr: Vec<String>,
+    /// Output format
+    #[arg(long, default_value = "text", value_parser = ["text", "json"], value_name = "FORMAT")]
+    pub format: String,
 }
 
 #[derive(Args, Debug)]
@@ -211,16 +257,31 @@ pub struct EstimateGasArgs {
     pub key_expr: Vec<String>,
     #[arg(long, default_value = "text", value_parser = ["text", "json"])]
     pub format: String,
+    /// Use this getFeeStats percentile as the inclusion fee
+    #[arg(long, value_name = "PERCENTILE", value_parser = ["p50", "p90", "p99"])]
+    pub fee_percentile: Option<String>,
 }
 
 // Avoid Debug implementations that print provider credentials.
 #[derive(Args)]
 pub struct WatchArgs {
     #[command(flatten)]
-    pub scan: ScanArgs,
+    pub scan: ScanOptions,
+    #[arg(required_unless_present = "config", conflicts_with = "config")]
+    pub contract_id: Option<String>,
+    #[arg(long, value_name = "PATH")]
+    pub config: Option<std::path::PathBuf>,
+    #[arg(long,value_parser=clap::value_parser!(u64).range(1..))]
+    pub max_consecutive_failures: Option<u64>,
     /// Seconds between scans
     #[arg(long, default_value_t = 60, value_parser = clap::value_parser!(u64).range(1..))]
     pub interval: u64,
+    /// Daily maintenance window in UTC (start inclusive, end exclusive; may cross midnight)
+    #[arg(long, value_name = "HH:MM-HH:MM")]
+    pub maintenance_window: Option<String>,
+    /// Do not send Warn alerts during the maintenance window
+    #[arg(long, requires = "maintenance_window")]
+    pub suppress_warn_in_window: bool,
     #[arg(long, env = "PAGERDUTY_ROUTING_KEY", hide_env_values = true)]
     pub pagerduty_routing_key: Option<String>,
     #[arg(long, env = "OPSGENIE_API_KEY", hide_env_values = true)]
@@ -282,6 +343,82 @@ impl std::fmt::Debug for WatchArgs {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("WatchArgs").finish_non_exhaustive()
     }
+}
+
+/// Command-line arguments for `sentinel alert-test`.
+#[derive(Args, Debug, Clone)]
+pub struct AlertTestArgs {
+    /// Generic webhook URL (Slack or Discord payload format)
+    #[arg(long = "webhook-url", visible_alias = "alert-webhook", env = "SENTINEL_ALERT_WEBHOOK", value_name = "URL")]
+    pub webhook_url: Option<String>,
+
+    /// Webhook payload format
+    #[arg(long = "alert-kind", default_value = "slack", value_parser = ["slack", "discord"])]
+    pub alert_kind: String,
+
+    /// Telegram bot API webhook URL
+    #[arg(long = "alert-telegram", visible_alias = "telegram-webhook", env = "SENTINEL_ALERT_TELEGRAM", value_name = "URL")]
+    pub alert_telegram: Option<String>,
+
+    /// Microsoft Teams incoming webhook URL
+    #[arg(long = "alert-teams", visible_alias = "teams-webhook", env = "SENTINEL_ALERT_TEAMS", value_name = "URL")]
+    pub alert_teams: Option<String>,
+
+    /// Mattermost incoming webhook URL
+    #[arg(long = "alert-mattermost", visible_alias = "mattermost-webhook", env = "SENTINEL_ALERT_Mattermost", value_name = "URL")]
+    pub alert_mattermost: Option<String>,
+
+    /// Google Chat incoming webhook URL
+    #[arg(long = "alert-google-chat", visible_alias = "google-chat-webhook", env = "SENTINEL_ALERT_GOOGLE_CHAT", value_name = "URL")]
+    pub alert_google_chat: Option<String>,
+
+    /// Matrix homeserver URL
+    #[arg(long = "alert-matrix-homeserver", visible_alias = "matrix-homeserver", env = "SENTINEL_ALERT_MATRIX_HOMESERVER", value_name = "URL")]
+    pub alert_matrix_homeserver: Option<String>,
+
+    /// Matrix room ID
+    #[arg(long = "alert-matrix-room-id", visible_alias = "matrix-room-id", env = "SENTINEL_ALERT_MATRIX_ROOM_ID", value_name = "ROOM")]
+    pub alert_matrix_room_id: Option<String>,
+
+    /// Matrix access token
+    #[arg(long = "alert-matrix-access-token", visible_alias = "matrix-access-token", env = "SENTINEL_ALERT_MATRIX_ACCESS_TOKEN", hide_env_values = true, value_name = "TOKEN")]
+    pub alert_matrix_access_token: Option<String>,
+
+    /// PagerDuty routing/integration key
+    #[arg(long, env = "PAGERDUTY_ROUTING_KEY", hide_env_values = true, value_name = "KEY")]
+    pub pagerduty_routing_key: Option<String>,
+
+    /// PagerDuty test endpoint override
+    #[arg(long = "pagerduty-endpoint", env = "PAGERDUTY_ENDPOINT", value_name = "URL")]
+    pub pagerduty_endpoint: Option<String>,
+
+    /// Opsgenie API key
+    #[arg(long, env = "OPSGENIE_API_KEY", hide_env_values = true, value_name = "KEY")]
+    pub opsgenie_api_key: Option<String>,
+
+    /// Opsgenie test endpoint override
+    #[arg(long = "opsgenie-endpoint", env = "OPSGENIE_ENDPOINT", value_name = "URL")]
+    pub opsgenie_endpoint: Option<String>,
+
+    /// Datadog API key
+    #[arg(long, env = "DATADOG_API_KEY", hide_env_values = true, value_name = "KEY")]
+    pub datadog_api_key: Option<String>,
+
+    /// Datadog intake site
+    #[arg(long, default_value = "datadoghq.com", value_name = "SITE", value_parser = ["datadoghq.com", "datadoghq.eu"])]
+    pub datadog_site: String,
+
+    /// Datadog test endpoint override
+    #[arg(long = "datadog-endpoint", env = "DATADOG_ENDPOINT", value_name = "URL")]
+    pub datadog_endpoint: Option<String>,
+
+    /// Validate channels and print payloads without sending requests
+    #[arg(long)]
+    pub dry_run: bool,
+
+    /// Output format
+    #[arg(long, default_value = "text", value_parser = ["text", "json"])]
+    pub format: String,
 }
 
 /// Command-line arguments for forecast.
@@ -470,6 +607,19 @@ pub struct ScanArgs {
     #[arg(value_name = "CONTRACT_ID")]
     pub contract_id: String,
 
+    #[command(flatten)]
+    pub options: ScanOptions,
+}
+
+impl std::ops::Deref for ScanArgs {
+    type Target = ScanOptions;
+    fn deref(&self) -> &Self::Target {
+        &self.options
+    }
+}
+
+#[derive(Args, Debug, Clone)]
+pub struct ScanOptions {
     /// Custom Soroban RPC endpoint URL (overrides default network endpoint)
     #[arg(long, value_name = "URL", env = "SOROBAN_RPC_URL")]
     pub rpc_url: Option<String>,
@@ -570,6 +720,25 @@ pub struct ScanArgs {
     /// Target maintenance horizon in days used by recommendations.
     #[arg(long, default_value_t = 30, value_name = "DAYS")]
     pub target_days: u32,
+
+    /// Number of consecutive RPC failures that trip the circuit breaker open.
+    ///
+    /// When omitted, circuit-breaker protection is disabled. When supplied,
+    /// the CLI wraps the RPC client in a circuit breaker that blocks additional
+    /// requests while the circuit is open and allows a probe after the cooldown.
+    #[arg(long = "circuit-breaker-threshold", value_name = "N")]
+    pub circuit_breaker_threshold: Option<u32>,
+
+    /// Seconds the circuit breaker stays open before allowing a half-open probe.
+    ///
+    /// Only meaningful when --circuit-breaker-threshold is set.
+    /// Defaults to 30 seconds.
+    #[arg(
+        long = "circuit-breaker-cooldown",
+        value_name = "SECS",
+        default_value_t = 30
+    )]
+    pub circuit_breaker_cooldown: u64,
 }
 
 /// Command-line arguments for `sentinel prune-plan`.
@@ -806,6 +975,23 @@ pub struct StorageScanOptions {
     pub warning_threshold: u32,
     #[arg(long)]
     pub critical_threshold: Option<u32>,
+
+    /// Number of consecutive RPC failures that trip the circuit breaker open.
+    ///
+    /// When omitted, circuit-breaker protection is disabled.
+    #[arg(long = "circuit-breaker-threshold", value_name = "N")]
+    pub circuit_breaker_threshold: Option<u32>,
+
+    /// Seconds the circuit breaker stays open before allowing a half-open probe.
+    ///
+    /// Only meaningful when --circuit-breaker-threshold is set.
+    /// Defaults to 30 seconds.
+    #[arg(
+        long = "circuit-breaker-cooldown",
+        value_name = "SECS",
+        default_value_t = 30
+    )]
+    pub circuit_breaker_cooldown: u64,
 }
 
 #[derive(Args, Debug, Clone)]
@@ -816,6 +1002,9 @@ pub struct TopConsumersArgs {
     pub limit: usize,
     #[arg(long, default_value = "text", value_parser = ["text", "json"])]
     pub format: String,
+    /// Path to fleet manifest (sentinel.toml) for fleet mode.
+    #[arg(long, value_name = "PATH")]
+    pub config: Option<std::path::PathBuf>,
     #[command(flatten)]
     pub scan: StorageScanOptions,
 }
@@ -912,6 +1101,10 @@ pub struct BumpArgs {
     /// Maximum total fee; required for submission.
     #[arg(long, value_name = "STROOPS")]
     pub max_fee: Option<u64>,
+
+    /// Use this getFeeStats percentile as the inclusion fee
+    #[arg(long, value_name = "PERCENTILE", value_parser = ["p50", "p90", "p99"])]
+    pub fee_percentile: Option<String>,
 
     /// Submit the signed transaction instead of dry-run only.
     #[arg(long)]

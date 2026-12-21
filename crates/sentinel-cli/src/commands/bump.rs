@@ -12,6 +12,7 @@ use stellar_xdr::curr::{
 
 use crate::args::{BumpArgs, BundleArgs};
 use crate::commands::bundle::run_bundle_inner;
+use crate::commands::inclusion_fee::{resolve_inclusion_fee, BASELINE_INCLUSION_FEE};
 use crate::commands::scan::{resolve_rpc_url, EXIT_INVALID_ARGS, EXIT_RPC_FAILURE};
 use crate::config::load_manifest;
 use sentinel_core::usecases::{fetch_network_limits, ScanContractUseCase};
@@ -92,6 +93,11 @@ pub async fn run_bump(args: BumpArgs) -> i32 {
         }
     }
 
+    let base_fee = match &args.fee_percentile {
+        Some(percentile) => resolve_inclusion_fee(&rpc_url, percentile).await,
+        None => BASELINE_INCLUSION_FEE,
+    };
+
     let bundle_args = BundleArgs {
         contracts: vec![args.contract_id.clone().unwrap()],
         keys: args.key.clone(),
@@ -99,7 +105,7 @@ pub async fn run_bump(args: BumpArgs) -> i32 {
         manifest: None,
         source_account: args.source_account.clone(),
         extend_by: args.extend_to,
-        base_fee: 100,
+        base_fee,
         network: args.network.clone(),
         rpc_url: Some(rpc_url.clone()),
     };
