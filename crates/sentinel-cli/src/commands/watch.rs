@@ -277,17 +277,25 @@ pub async fn run_watch(args: WatchArgs) -> i32 {
         }
     };
     let plan = if let Some(path) = &args.config {
-        crate::config::load_manifest(path, args.scan.rpc_url.as_deref()).map(|fleet| {
-            (
-                sentinel_core::usecases::ScanContractUseCase::new(
+        super::scan::validate_circuit_breaker_args(
+            args.scan.circuit_breaker_threshold,
+            args.scan.circuit_breaker_cooldown,
+        )
+        .and_then(|cb| {
+            crate::config::load_manifest(path, args.scan.rpc_url.as_deref()).map(|fleet| {
+                let reader = super::scan::build_rpc_reader(
                     sentinel_core::adapters::SorobanRpcClient::new(fleet.rpc_url),
-                ),
-                fleet
-                    .contracts
-                    .into_iter()
-                    .map(|contract| contract.request)
-                    .collect::<Vec<_>>(),
-            )
+                    cb,
+                );
+                (
+                    sentinel_core::usecases::ScanContractUseCase::new(reader),
+                    fleet
+                        .contracts
+                        .into_iter()
+                        .map(|contract| contract.request)
+                        .collect::<Vec<_>>(),
+                )
+            })
         })
     } else {
         let contract_id = args.contract_id.clone().unwrap_or_default();
@@ -541,6 +549,20 @@ pub async fn run_watch(args: WatchArgs) -> i32 {
                                 );
                             }
                         }
+                    }
+                    Err(sentinel_core::SentinelError::CircuitBreakerOpen { cooldown_secs }) => {
+                        // The circuit breaker is open: too many consecutive RPC failures have
+                        // been recorded. Do not issue another request; just log and wait out
+                        // the configured iteration interval before attempting a half-open probe.
+                        eprintln!(
+                            "Watch: RPC requests are temporarily paused — the circuit breaker is open \
+                             after repeated failures. The next probe is permitted after the \
+                             {cooldown_secs}s cooldown."
+                        );
+                        summary.push(serde_json::json!({
+                            "contract_id": id,
+                            "error": format!("circuit breaker open (cooldown {cooldown_secs}s)")
+                        }));
                     }
                     Err(error) => {
                         eprintln!("Watch scan failed for {id}: {error}");
